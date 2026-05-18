@@ -1,0 +1,162 @@
+// === Konfigurasi Template Blynk ===
+#define BLYNK_TEMPLATE_ID "TMPL6KcmenK3o"
+#define BLYNK_TEMPLATE_NAME "Pakan Ikan"
+#define BLYNK_AUTH_TOKEN "726kb3EeWPMRmHsMh-blTCuuyYaNeEJW"
+#define BLYNK_PRINT Serial
+
+// === Library ===
+#include <ESP8266WiFi.h>
+#include <BlynkSimpleEsp8266.h>
+#include <Servo.h>
+#include <TimeLib.h>
+#include <WidgetRTC.h>
+
+// === Konfigurasi WiFi ===
+char ssid[] = "Hanif";
+char pass[] = "12345678";
+
+// === Servo setup ===
+Servo servoPakan;
+int pinServo = D5;
+int sudutBuka = 180;
+int sudutTutup = 0;
+bool sedangBeriPakan = false;
+
+// === RTC dan Timer ===
+BlynkTimer timer;
+WidgetRTC rtc;
+
+// === Jadwal default ===
+int jadwalJam[2] = {7, 18};  
+int jadwalMenit[2] = {0, 0};
+
+// ========================================================
+// === Fungsi buka servo perlahan ===
+void servoBukaPelan() {
+  for (int pos = sudutTutup; pos <= sudutBuka; pos++) {
+    servoPakan.write(pos);
+    delay(15);    // lebih kecil = lebih halus
+  }
+}
+
+// === Fungsi tutup servo perlahan ===
+void servoTutupPelan() {
+  for (int pos = sudutBuka; pos >= sudutTutup; pos--) {
+    servoPakan.write(pos);
+    delay(15);
+  }
+}
+// ========================================================
+
+// === Fungsi memberi pakan ===
+void beriPakan() {
+  if (sedangBeriPakan) return;
+  sedangBeriPakan = true;
+
+  Serial.println("🍽 Memberi pakan ikan...");
+  Blynk.virtualWrite(V1, 1); // LED ON
+
+  // --- buka perlahan ---
+  servoBukaPelan();
+  delay(1500); // Lama pakan keluar
+
+  // --- tutup perlahan ---
+  servoTutupPelan();
+  delay(800);
+
+  Blynk.virtualWrite(V1, 0); // LED OFF
+  Blynk.virtualWrite(V0, 0); // tombol manual reset
+
+  // Kirim notifikasi
+  char waktuSekarang[10];
+  sprintf(waktuSekarang, "%02d:%02d", hour(), minute());
+  String pesan = String("🐟 Pakan diberikan pada jam ") + waktuSekarang;
+  Blynk.logEvent("pakan_diberikan", pesan);
+
+  Serial.println(pesan);
+  Serial.println("✅ Selesai memberi pakan.\n");
+
+  sedangBeriPakan = false;
+}
+
+// === Tombol manual (V0) ===
+BLYNK_WRITE(V0) {
+  int status = param.asInt();
+  if (status == 1) {
+    Serial.println("🔘 Tombol manual ditekan!");
+    beriPakan();
+  }
+}
+
+// === Time Input jadwal pagi (V2) ===
+BLYNK_WRITE(V2) {
+  TimeInputParam t(param);
+  if (t.hasStartTime()) {
+    jadwalJam[0] = t.getStartHour();
+    jadwalMenit[0] = t.getStartMinute();
+    Serial.printf("⏰ Jadwal pagi diatur ke %02d:%02d\n", jadwalJam[0], jadwalMenit[0]);
+  }
+}
+
+// === Time Input jadwal sore (V3) ===
+BLYNK_WRITE(V3) {
+  TimeInputParam t(param);
+  if (t.hasStartTime()) {
+    jadwalJam[1] = t.getStartHour();
+    jadwalMenit[1] = t.getStartMinute();
+    Serial.printf("⏰ Jadwal sore diatur ke %02d:%02d\n", jadwalJam[1], jadwalMenit[1]);
+  }
+}
+
+// === Cek jadwal otomatis ===
+void cekJadwal() {
+  int jam = hour();
+  int menit = minute();
+
+  Serial.printf("🕒 Sekarang: %02d:%02d\n", jam, menit);
+
+  for (int i = 0; i < 2; i++) {
+    if (jam == jadwalJam[i] && menit == jadwalMenit[i]) {
+      beriPakan();
+    }
+  }
+}
+
+// === Setup ===
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  Serial.println("\n=== Sistem Pakan Ikan Otomatis ===");
+  Serial.println("Menghubungkan ke WiFi...");
+
+  servoPakan.attach(pinServo);
+  servoPakan.write(sudutTutup);
+
+  // === Koneksi WiFi ===
+  WiFi.begin(ssid, pass);
+  while (WiFi.status() != WL_CONNECTED) {
+    Serial.print(".");
+    delay(400);
+  }
+  Serial.println("\n✅ WiFi Terhubung!");
+  Serial.print("📶 IP: ");
+  Serial.println(WiFi.localIP());
+
+  // === Koneksi Blynk ===
+  Blynk.config(BLYNK_AUTH_TOKEN);
+  if (Blynk.connect()) Serial.println("✅ Terhubung ke Blynk!");
+  else Serial.println("⚠️ Gagal terhubung ke Blynk.");
+
+  rtc.begin();
+  timer.setInterval(60000L, cekJadwal);   // cek tiap 1 menit
+  Blynk.virtualWrite(V1, 0);
+
+  Serial.println("🚀 Sistem siap!\n");
+}
+
+// === Loop ===
+void loop() {
+  Blynk.run();
+  timer.run();
+}
